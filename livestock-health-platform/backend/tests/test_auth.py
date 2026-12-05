@@ -97,17 +97,33 @@ class TestInvalidToken:
         assert res.status_code == 401
 
     def test_tampered_token(self, client, farmer_token):
-        """Flip one character in the signature portion."""
+        """Change actual signature bytes, not just unused Base64 padding bits."""
         parts = farmer_token.split(".")
         sig = parts[2]
-        # Flip the last character
-        tampered_sig = sig[:-1] + ("A" if sig[-1] != "A" else "B")
+        # The first character always represents significant signature bits.
+        tampered_sig = ("A" if sig[0] != "A" else "B") + sig[1:]
         tampered = f"{parts[0]}.{parts[1]}.{tampered_sig}"
         res = client.get(
             "/api/v1/farmers",
             headers={"Authorization": f"Bearer {tampered}"},
         )
         assert res.status_code == 401
+
+
+    @pytest.mark.parametrize("missing_claim", ["sub", "role"])
+    def test_signed_token_missing_required_claim_returns_401(self, client, missing_claim):
+        """A valid signature is not enough without required identity claims."""
+        from app.core.security import create_access_token
+
+        claims = {"sub": "test-user", "username": "test.user", "role": "GOVERNMENT"}
+        claims.pop(missing_claim)
+        token = create_access_token(claims)
+        res = client.get(
+            "/api/v1/farmers",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert res.status_code == 401
+        assert res.headers.get("WWW-Authenticate") == "Bearer"
 
 
 # -----------------------------------------------------------------------
